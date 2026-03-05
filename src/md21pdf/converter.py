@@ -180,7 +180,15 @@ class MarkdownToPDF:
         use_fixed = bool(self._page_size_override)
         page_fmt = self._page_size_override or self.style.page_size
         s = self.style
-        page_w = 215.9 if page_fmt == "Letter" else 210
+        if s.page_width:
+            page_w = s.page_width
+        elif page_fmt == "Letter":
+            page_w = 215.9
+        else:
+            page_w = 210
+
+        # PDF spec max page height: 14400 points = 5080mm
+        MAX_PAGE_H = 5080
 
         if use_fixed:
             self.pdf = _PDF(format=page_fmt)
@@ -194,8 +202,8 @@ class MarkdownToPDF:
                 self._render_toc()
             self._render_tokens(tokens)
         else:
-            # Two-pass: measure content height, then render on exact-sized page
-            measure_pdf = _PDF(format=(page_w, 10000))
+            # Two-pass: measure content height, then render on exact-sized page(s)
+            measure_pdf = _PDF(format=(page_w, MAX_PAGE_H))
             measure_pdf.set_margins(s.margin_left, s.margin_top, s.margin_right)
             measure_pdf.set_auto_page_break(auto=False, margin=0)
             measure_pdf.add_page()
@@ -208,17 +216,30 @@ class MarkdownToPDF:
             self._render_tokens(tokens)
             content_h = measure_pdf.get_y() + s.margin_bottom
 
-            # Second pass: render on correctly-sized page
-            self.pdf = _PDF(format=(page_w, content_h))
-            self.pdf._page_bg_color = s.page_bg_color
-            self.pdf.set_margins(s.margin_left, s.margin_top, s.margin_right)
-            self.pdf.set_auto_page_break(auto=False, margin=0)
-            self.pdf.add_page()
-            self.pdf.set_text_color(*s.text_color)
-            self.pdf.set_font(s.body_font, size=s.body_size)
-            if self._toc:
-                self._render_toc()
-            self._render_tokens(tokens)
+            if content_h <= MAX_PAGE_H:
+                # Fits on one page — render at exact height
+                self.pdf = _PDF(format=(page_w, content_h))
+                self.pdf._page_bg_color = s.page_bg_color
+                self.pdf.set_margins(s.margin_left, s.margin_top, s.margin_right)
+                self.pdf.set_auto_page_break(auto=False, margin=0)
+                self.pdf.add_page()
+                self.pdf.set_text_color(*s.text_color)
+                self.pdf.set_font(s.body_font, size=s.body_size)
+                if self._toc:
+                    self._render_toc()
+                self._render_tokens(tokens)
+            else:
+                # Content exceeds max page height — auto-split into pages
+                self.pdf = _PDF(format=(page_w, MAX_PAGE_H))
+                self.pdf._page_bg_color = s.page_bg_color
+                self.pdf.set_margins(s.margin_left, s.margin_top, s.margin_right)
+                self.pdf.set_auto_page_break(auto=True, margin=s.margin_bottom)
+                self.pdf.add_page()
+                self.pdf.set_text_color(*s.text_color)
+                self.pdf.set_font(s.body_font, size=s.body_size)
+                if self._toc:
+                    self._render_toc()
+                self._render_tokens(tokens)
 
     def save(self, output_path: str | Path) -> None:
         if self.pdf is None:
@@ -703,7 +724,9 @@ class MarkdownToPDF:
             cb_font = font or s.body_font
             self.pdf.set_font(cb_font, size=s.body_size * 0.8)
             marker_w = self.pdf.get_string_width(char) + 1.5
-            self.pdf.cell(w=marker_w, h=line_h, text=char, new_x="END")
+            alt = "[x]" if checked else "[ ]"
+            with self.pdf._marked_sequence(alt_text=alt):
+                self.pdf.cell(w=marker_w, h=line_h, text=char, new_x="END")
         self.pdf.set_font(s.body_font, size=s.body_size)
 
     def _render_underline_text(self, text: str, font_size: float | None = None) -> None:
@@ -986,7 +1009,8 @@ class MarkdownToPDF:
             y = self.pdf.get_y()
             # Vertically center on the line
             y_offset = (self._line_h() - h_mm) / 2
-            self.pdf.image(img_path, x=self.pdf.get_x(), y=y + y_offset, w=w_mm, h=h_mm)
+            self.pdf.image(img_path, x=self.pdf.get_x(), y=y + y_offset, w=w_mm, h=h_mm,
+                           alt_text=latex)
             self.pdf.set_x(self.pdf.get_x() + w_mm + 0.5)
             os.unlink(img_path)
         except Exception:
@@ -1013,7 +1037,8 @@ class MarkdownToPDF:
                 h_mm *= scale
             # Center horizontally
             x = s.margin_left + (self.pdf.epw - w_mm) / 2
-            self.pdf.image(img_path, x=x, y=self.pdf.get_y(), w=w_mm, h=h_mm)
+            self.pdf.image(img_path, x=x, y=self.pdf.get_y(), w=w_mm, h=h_mm,
+                           alt_text=latex)
             self.pdf.set_y(self.pdf.get_y() + h_mm)
             os.unlink(img_path)
         except Exception:
@@ -1146,7 +1171,8 @@ class MarkdownToPDF:
                 x = self.style.margin_left + (self.pdf.epw - img_w) / 2
                 self.pdf.ln(2)
                 y = self.pdf.get_y()
-                self.pdf.image(src, x=x, y=y, w=img_w, h=img_h)
+                alt = getattr(token, 'content', '') or Path(src).name
+                self.pdf.image(src, x=x, y=y, w=img_w, h=img_h, alt_text=alt)
                 self.pdf.set_y(y + img_h)
             except Exception:
                 self._write_text(f"[Image: {src}]")

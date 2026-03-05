@@ -98,6 +98,7 @@ class Style:
     margin_bottom: float = 0
     margin_left: float = 0
     margin_right: float = 0
+    page_width: float | None = None  # mm, None means use page_size default
     page_bg_color: tuple[int, int, int] | None = None
     font_scale: float | None = None
 
@@ -350,6 +351,10 @@ class Style:
                 v = _get_number(decl.value)
                 if v is not None:
                     self.font_scale = v
+            elif name == "width":
+                v = _get_dimension(decl.value)
+                if v is not None:
+                    self.page_width = v
 
     def _apply_rule(self, selector: str, declarations: list) -> None:
         for decl in declarations:

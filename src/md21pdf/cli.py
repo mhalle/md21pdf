@@ -9,27 +9,34 @@ from md21pdf.styles import Style
 from md21pdf.stylesheets import get_stylesheet, list_stylesheets
 
 
-def _resolve_style(style_name: str | None) -> Style:
-    """Resolve a style from a file path or bundled name."""
-    if not style_name:
-        return Style()
+def _apply_style(st: Style, style_name: str) -> Style:
+    """Apply a style file or bundled name onto an existing Style."""
     style_path = Path(style_name)
     if style_path.is_file():
-        return Style.from_css(style_path)
-    try:
-        resolved = get_stylesheet(style_name)
-        return Style.from_css(resolved)
-    except FileNotFoundError:
-        available = list_stylesheets()
-        raise click.BadParameter(
-            f"'{style_name}' is not a file or bundled style. "
-            f"Available: {', '.join(available)}",
-            param_hint="'--style'",
-        )
+        st._apply_css(style_path.read_text(encoding="utf-8"))
+    else:
+        try:
+            resolved = get_stylesheet(style_name)
+            st._apply_css(Path(resolved).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            available = list_stylesheets()
+            raise click.BadParameter(
+                f"'{style_name}' is not a file or bundled style. "
+                f"Available: {', '.join(available)}",
+                param_hint="'--style'",
+            )
+    return st
 
 
-def _apply_overrides(st: Style, scale: float | None, font_size: float | None, margin: float | None) -> None:
-    """Apply CLI overrides to a Style."""
+def _build_style(style_names: tuple[str, ...], css: str | None,
+                 scale: float | None, font_size: float | None,
+                 margin: float | None, page_width: float | None) -> Style:
+    """Build a Style from multiple --style and --css options."""
+    st = Style()
+    for name in style_names:
+        _apply_style(st, name)
+    if css:
+        st._apply_css(css)
     if scale is not None:
         st.scale_fonts(scale)
     if font_size is not None:
@@ -39,6 +46,9 @@ def _apply_overrides(st: Style, scale: float | None, font_size: float | None, ma
         st.margin_bottom = margin
         st.margin_left = margin
         st.margin_right = margin
+    if page_width is not None:
+        st.page_width = page_width
+    return st
 
 
 @click.command()
@@ -46,14 +56,18 @@ def _apply_overrides(st: Style, scale: float | None, font_size: float | None, ma
 @click.option("-o", "--output", type=click.Path(path_type=Path), default=None, help="Output PDF path.")
 @click.option("-d", "--output-dir", type=click.Path(path_type=Path), default=None, help="Output directory for batch mode.")
 @click.option("--batch", is_flag=True, default=False, help="Convert all .md files in the input directory.")
-@click.option("--style", "style_name", default=None, help="CSS style file path or bundled style name.")
+@click.option("--style", "style_names", multiple=True, help="CSS style file or bundled name (repeatable, applied in order).")
+@click.option("--css", default=None, help="Inline CSS overrides (applied after --style).")
 @click.option("--page-size", type=click.Choice(["Letter", "A4"], case_sensitive=False), default=None, help="Fixed page size (default: single continuous page).")
+@click.option("--page-width", type=float, default=None, help="Page width in mm (default: 210mm/A4 or 215.9mm/Letter).")
 @click.option("--font-size", type=float, default=None, help="Body font size in pt.")
 @click.option("--margin", type=float, default=None, help="Uniform margin in mm.")
 @click.option("--scale", type=float, default=None, help="Font scale factor (e.g. 0.9 for 90%, 1.2 for 120%).")
 @click.option("--toc", is_flag=True, default=False, help="Generate a Table of Contents at the top.")
 @click.option("--list-styles", is_flag=True, default=False, help="List available bundled stylesheets and exit.")
-def main(input_file: Path | None, output: Path | None, output_dir: Path | None, batch: bool, style_name: str | None, page_size: str | None, font_size: float | None, margin: float | None, scale: float | None, toc: bool, list_styles: bool) -> None:
+def main(input_file: Path | None, output: Path | None, output_dir: Path | None, batch: bool,
+         style_names: tuple[str, ...], css: str | None, page_size: str | None, page_width: float | None,
+         font_size: float | None, margin: float | None, scale: float | None, toc: bool, list_styles: bool) -> None:
     """Convert a Markdown file to PDF."""
     if list_styles:
         styles = list_stylesheets()
@@ -66,7 +80,6 @@ def main(input_file: Path | None, output: Path | None, output_dir: Path | None, 
         return
 
     if batch:
-        # Batch mode: convert all .md files in a directory
         src_dir = Path(input_file) if input_file else Path(".")
         if not src_dir.is_dir():
             raise click.UsageError(f"'{src_dir}' is not a directory. --batch requires a directory (or omit for current dir).")
@@ -76,8 +89,7 @@ def main(input_file: Path | None, output: Path | None, output_dir: Path | None, 
             return
         if output_dir:
             output_dir.mkdir(parents=True, exist_ok=True)
-        st = _resolve_style(style_name)
-        _apply_overrides(st, scale, font_size, margin)
+        st = _build_style(style_names, css, scale, font_size, margin, page_width)
         count = 0
         for md_file in md_files:
             dest_dir = output_dir or md_file.parent
@@ -104,8 +116,7 @@ def main(input_file: Path | None, output: Path | None, output_dir: Path | None, 
         else:
             output = input_file.with_suffix(".pdf")
 
-    st = _resolve_style(style_name)
-    _apply_overrides(st, scale, font_size, margin)
+    st = _build_style(style_names, css, scale, font_size, margin, page_width)
 
     converter = MarkdownToPDF(style=st, page_size=page_size, toc=toc)
     converter.convert_file(input_file, output)
