@@ -1,0 +1,63 @@
+@page {
+    size: Letter;
+    margin: 25mm;
+}
+
+body {
+    font-family: Times;
+    font-size: 12pt;
+    line-height: 1.4;
+    color: black;
+}
+
+p { margin-bottom: 3mm; }
+
+h1 {
+    font-size: 17pt;
+    color: black;
+    margin-top: 8mm;
+    margin-bottom: 2mm;
+}
+
+h2 {
+    font-size: 14pt;
+    color: black;
+    margin-top: 6mm;
+    margin-bottom: 2mm;
+}
+
+h3 {
+    font-size: 12pt;
+    color: black;
+    margin-top: 5mm;
+}
+
+h4 {
+    font-size: 12pt;
+    color: black;
+}
+
+code, pre {
+    font-family: monospace;
+    font-size: 10pt;
+    background-color: #f5f5f5;
+    padding: 2.5mm;
+}
+
+blockquote {
+    color: #333333;
+    border-left-color: #999999;
+    border-left-width: 1mm;
+    padding-left: 12mm;
+}
+
+a { color: black; }
+
+hr {
+    color: #999999;
+    height: 0.3mm;
+}
+
+footnote {
+    font-size: 9pt;
+}

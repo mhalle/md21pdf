@@ -1,0 +1,35 @@
+body {
+    font-family: Times;
+    font-size: 10pt;
+    line-height: 1.2;
+    color: #2a2a2a;
+}
+
+p {
+    margin-bottom: 2mm;
+}
+
+h1 { font-size: 18pt; }
+h2 { font-size: 14pt; }
+h3 { font-size: 12pt; }
+h4 { font-size: 10pt; }
+h5 { font-size: 9pt; }
+h6 { font-size: 8.5pt; }
+
+h1, h2, h3, h4, h5, h6 {
+    margin-top: 4mm;
+    margin-bottom: 1mm;
+}
+
+code, pre {
+    font-size: 8pt;
+    padding: 2mm;
+}
+
+blockquote {
+    padding-left: 8mm;
+}
+
+@page {
+    margin: 15mm;
+}

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "md21pdf"
+version = "0.1.0"
+description = "Convert Markdown files to PDF"
+requires-python = ">=3.10"
+dependencies = [
+    "markdown-it-py>=3.0",
+    "fpdf2>=2.8",
+    "click>=8.0",
+    "tinycss2>=1.2",
+    "matplotlib>=3.7",
+    "mdit-py-plugins>=0.4",
+    "pygments>=2.15",
+]
+
+[project.scripts]
+md21pdf = "md21pdf.cli:main"
