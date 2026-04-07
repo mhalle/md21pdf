@@ -38,12 +38,46 @@ _UNICODE_REPLACEMENTS = {
     "\u2026": "...",  # ellipsis
     "\u2022": "-",    # bullet
     "\u00a0": " ",    # non-breaking space
+    "\u0153": "oe",   # œ ligature
+    "\u0152": "OE",   # Œ ligature
+    "\u00e6": "ae",   # æ ligature
+    "\u00c6": "AE",   # Æ ligature
+    "\u2032": "'",    # prime
+    "\u2033": '"',    # double prime
+    "\u2010": "-",    # hyphen
+    "\u2011": "-",    # non-breaking hyphen
+    "\u2012": "-",    # figure dash
+    "\u2015": "--",   # horizontal bar
+    "\u2212": "-",    # minus sign
+    "\u00b7": ".",    # middle dot
+    "\u2027": ".",    # hyphenation point
+    "\u200b": "",     # zero-width space
+    "\u200c": "",     # zero-width non-joiner
+    "\u200d": "",     # zero-width joiner
+    "\ufeff": "",     # BOM / zero-width no-break space
+    "\u00ad": "",     # soft hyphen
 }
 
 
 def _sanitize_text(text: str) -> str:
     for char, replacement in _UNICODE_REPLACEMENTS.items():
         text = text.replace(char, replacement)
+    # Replace any remaining non-latin-1 characters with best-effort ASCII
+    try:
+        text.encode("latin-1")
+    except UnicodeEncodeError:
+        cleaned = []
+        for ch in text:
+            try:
+                ch.encode("latin-1")
+                cleaned.append(ch)
+            except UnicodeEncodeError:
+                # Try unicode decomposition (e.g. accented chars)
+                import unicodedata
+                nfkd = unicodedata.normalize("NFKD", ch)
+                ascii_approx = nfkd.encode("latin-1", errors="ignore").decode("latin-1")
+                cleaned.append(ascii_approx if ascii_approx else "?")
+        text = "".join(cleaned)
     return text
 
 
@@ -193,6 +227,7 @@ class MarkdownToPDF:
         if use_fixed:
             self.pdf = _PDF(format=page_fmt)
             self.pdf._page_bg_color = s.page_bg_color
+            self.pdf.c_margin = 0
             self.pdf.set_margins(s.margin_left, s.margin_top, s.margin_right)
             self.pdf.set_auto_page_break(auto=True, margin=s.margin_bottom)
             self.pdf.add_page()
@@ -204,6 +239,7 @@ class MarkdownToPDF:
         else:
             # Two-pass: measure content height, then render on exact-sized page(s)
             measure_pdf = _PDF(format=(page_w, MAX_PAGE_H))
+            measure_pdf.c_margin = 0
             measure_pdf.set_margins(s.margin_left, s.margin_top, s.margin_right)
             measure_pdf.set_auto_page_break(auto=False, margin=0)
             measure_pdf.add_page()
@@ -220,6 +256,7 @@ class MarkdownToPDF:
                 # Fits on one page — render at exact height
                 self.pdf = _PDF(format=(page_w, content_h))
                 self.pdf._page_bg_color = s.page_bg_color
+                self.pdf.c_margin = 0
                 self.pdf.set_margins(s.margin_left, s.margin_top, s.margin_right)
                 self.pdf.set_auto_page_break(auto=False, margin=0)
                 self.pdf.add_page()
@@ -232,6 +269,7 @@ class MarkdownToPDF:
                 # Content exceeds max page height — auto-split into pages
                 self.pdf = _PDF(format=(page_w, MAX_PAGE_H))
                 self.pdf._page_bg_color = s.page_bg_color
+                self.pdf.c_margin = 0
                 self.pdf.set_margins(s.margin_left, s.margin_top, s.margin_right)
                 self.pdf.set_auto_page_break(auto=True, margin=s.margin_bottom)
                 self.pdf.add_page()
@@ -457,9 +495,12 @@ class MarkdownToPDF:
                         marker_w = self.pdf.get_string_width(char) + 1.5
                         self.pdf.cell(w=marker_w, h=line_h, text=char, new_x="END")
                     self.pdf.set_font(s.body_font, size=s.body_size)
+                # Set left margin so wrapped lines align with text after the marker
+                self.pdf.set_left_margin(self.pdf.get_x())
 
             elif ttype == "list_item_close":
                 is_task_list_item = False
+                self.pdf.set_left_margin(s.margin_left)
 
             # ── Definition Lists ──
             elif ttype == "dl_open":
@@ -611,8 +652,11 @@ class MarkdownToPDF:
         in_link = False
         link_href = ""
 
+        after_break = False
         for child in children:
             ct = child.type
+            if ct != "softbreak":
+                after_break = False
 
             if ct == "strong_open":
                 bold = True
@@ -654,14 +698,21 @@ class MarkdownToPDF:
             elif ct == "image":
                 self._render_image(child)
             elif ct == "softbreak":
+                if after_break:
+                    after_break = False
+                    continue
                 self._write_text(" ")
             elif ct == "hardbreak":
                 self.pdf.ln()
+                after_break = True
+                continue
             elif ct == "html_inline":
                 self._handle_html_inline(child.content)
                 # Update state from HTML tags
                 content = child.content.strip().lower()
-                if content == "<sup>":
+                if content in ("<br>", "<br/>", "<br />"):
+                    after_break = True
+                elif content == "<sup>":
                     superscript = True
                 elif content == "</sup>":
                     superscript = False
@@ -690,7 +741,9 @@ class MarkdownToPDF:
                     self._render_superscript_text(child.content)
                 else:
                     font_size = s.body_size
-                    if in_footnote:
+                    if in_heading:
+                        font_size = getattr(s, f"h{in_heading}_size")
+                    elif in_footnote:
                         font_size = s.footnote_size or (s.body_size * 0.85)
                     custom_underline = underline and s.underline_color
                     self._set_style_font(bold, italic, in_heading, font_size=font_size,
@@ -845,7 +898,18 @@ class MarkdownToPDF:
 
     def _write_text(self, text: str, font_size: float | None = None) -> None:
         size = font_size or self.style.body_size
-        self.pdf.write(h=self._line_h(size), text=_sanitize_text(text))
+        line_h = self._line_h(size)
+        sanitized = _sanitize_text(text)
+        # Check if the first word fits on the remaining line.
+        # If not, advance to the next line to avoid mid-word breaks.
+        remaining = self.pdf.w - self.pdf.get_x() - self.style.margin_right
+        if sanitized and remaining > 0:
+            first_word = sanitized.split(" ", 1)[0] if " " in sanitized else sanitized
+            first_word_w = self.pdf.get_string_width(first_word)
+            full_line_w = self.pdf.w - self.pdf.l_margin - self.style.margin_right
+            if first_word_w > remaining and first_word_w <= full_line_w:
+                self.pdf.ln(line_h)
+        self.pdf.write(h=line_h, text=sanitized)
 
     def _render_inline_code(self, text: str) -> None:
         s = self.style
@@ -972,7 +1036,7 @@ class MarkdownToPDF:
 
         old_l_margin = self.pdf.l_margin
         self.pdf.set_left_margin(s.margin_left + s.blockquote_indent)
-        self.pdf.write(h=line_h, text=text)
+        self.pdf.write(h=line_h, text=_sanitize_text(text))
         self.pdf.ln()
         self.pdf.set_left_margin(old_l_margin)
 
@@ -1057,6 +1121,10 @@ class MarkdownToPDF:
         table_w = self.pdf.epw
         pad_x = 1.0  # mm horizontal cell padding
         pad_y = 1.5  # mm vertical cell padding
+
+        # Sanitize headers/cells so width measurements don't choke on non-latin1 chars
+        headers = [_sanitize_text(h) for h in headers]
+        rows = [[_sanitize_text(c) for c in row] for row in rows]
 
         # Calculate column widths
         cm2 = 2 * self.pdf.c_margin

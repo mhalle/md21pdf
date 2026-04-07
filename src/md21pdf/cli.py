@@ -51,10 +51,25 @@ def _build_style(style_names: tuple[str, ...], css: str | None,
     return st
 
 
+def _convert_one(input_file: Path, output: Path | None, output_dir: Path | None,
+                 st: Style, page_size: str | None, toc: bool) -> None:
+    """Convert a single file."""
+    if output is None:
+        if output_dir:
+            out_path = output_dir / input_file.with_suffix(".pdf").name
+        else:
+            out_path = input_file.with_suffix(".pdf")
+    else:
+        out_path = output
+    converter = MarkdownToPDF(style=st, page_size=page_size, toc=toc)
+    converter.convert_file(input_file, out_path)
+    click.echo(f"Created {out_path}")
+
+
 @click.command()
-@click.argument("input_file", type=click.Path(path_type=Path), required=False)
-@click.option("-o", "--output", type=click.Path(path_type=Path), default=None, help="Output PDF path.")
-@click.option("-d", "--output-dir", type=click.Path(path_type=Path), default=None, help="Output directory for batch mode.")
+@click.argument("input_files", nargs=-1, type=click.Path(path_type=Path))
+@click.option("-o", "--output", type=click.Path(path_type=Path), default=None, help="Output PDF path (single file only).")
+@click.option("-d", "--output-dir", type=click.Path(path_type=Path), default=None, help="Output directory.")
 @click.option("--batch", is_flag=True, default=False, help="Convert all .md files in the input directory.")
 @click.option("--style", "style_names", multiple=True, help="CSS style file or bundled name (repeatable, applied in order).")
 @click.option("--css", default=None, help="Inline CSS overrides (applied after --style).")
@@ -65,10 +80,10 @@ def _build_style(style_names: tuple[str, ...], css: str | None,
 @click.option("--scale", type=float, default=None, help="Font scale factor (e.g. 0.9 for 90%, 1.2 for 120%).")
 @click.option("--toc", is_flag=True, default=False, help="Generate a Table of Contents at the top.")
 @click.option("--list-styles", is_flag=True, default=False, help="List available bundled stylesheets and exit.")
-def main(input_file: Path | None, output: Path | None, output_dir: Path | None, batch: bool,
+def main(input_files: tuple[Path, ...], output: Path | None, output_dir: Path | None, batch: bool,
          style_names: tuple[str, ...], css: str | None, page_size: str | None, page_width: float | None,
          font_size: float | None, margin: float | None, scale: float | None, toc: bool, list_styles: bool) -> None:
-    """Convert a Markdown file to PDF."""
+    """Convert Markdown file(s) to PDF."""
     if list_styles:
         styles = list_stylesheets()
         if styles:
@@ -79,45 +94,40 @@ def main(input_file: Path | None, output: Path | None, output_dir: Path | None, 
             click.echo("No bundled stylesheets found.")
         return
 
+    if output_dir:
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+    st = _build_style(style_names, css, scale, font_size, margin, page_width)
+
     if batch:
-        src_dir = Path(input_file) if input_file else Path(".")
+        src_dir = Path(input_files[0]) if input_files else Path(".")
         if not src_dir.is_dir():
             raise click.UsageError(f"'{src_dir}' is not a directory. --batch requires a directory (or omit for current dir).")
         md_files = sorted(src_dir.glob("*.md"))
         if not md_files:
             click.echo(f"No .md files found in {src_dir}")
             return
-        if output_dir:
-            output_dir.mkdir(parents=True, exist_ok=True)
-        st = _build_style(style_names, css, scale, font_size, margin, page_width)
         count = 0
         for md_file in md_files:
-            dest_dir = output_dir or md_file.parent
-            out_path = dest_dir / md_file.with_suffix(".pdf").name
             try:
-                converter = MarkdownToPDF(style=st, page_size=page_size, toc=toc)
-                converter.convert_file(md_file, out_path)
-                click.echo(f"Created {out_path}")
+                _convert_one(md_file, None, output_dir, st, page_size, toc)
                 count += 1
             except Exception as e:
                 click.echo(f"Error converting {md_file}: {e}", err=True)
         click.echo(f"Converted {count}/{len(md_files)} files.")
         return
 
-    if input_file is None:
-        raise click.UsageError("Missing argument 'INPUT_FILE'.")
-    if not input_file.exists():
-        raise click.BadParameter(f"'{input_file}' does not exist.", param_hint="'INPUT_FILE'")
+    if not input_files:
+        raise click.UsageError("Missing argument 'INPUT_FILES'.")
 
-    if output is None:
-        if output_dir:
-            output_dir.mkdir(parents=True, exist_ok=True)
-            output = output_dir / input_file.with_suffix(".pdf").name
-        else:
-            output = input_file.with_suffix(".pdf")
+    if output and len(input_files) > 1:
+        raise click.UsageError("-o/--output cannot be used with multiple input files. Use -d/--output-dir instead.")
 
-    st = _build_style(style_names, css, scale, font_size, margin, page_width)
-
-    converter = MarkdownToPDF(style=st, page_size=page_size, toc=toc)
-    converter.convert_file(input_file, output)
-    click.echo(f"Created {output}")
+    for input_file in input_files:
+        if not input_file.exists():
+            click.echo(f"Skipping {input_file}: file not found.", err=True)
+            continue
+        try:
+            _convert_one(input_file, output, output_dir, st, page_size, toc)
+        except Exception as e:
+            click.echo(f"Error converting {input_file}: {e}", err=True)
